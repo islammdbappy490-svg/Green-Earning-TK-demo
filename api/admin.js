@@ -48,12 +48,14 @@ module.exports = async (req, res) => {
 
     switch (action) {
       case 'stats': {
-        const [u, w] = await Promise.all([
-          db.collection('users').aggregate({ n: AggregateField.count(), bal: AggregateField.sum('balance'), views: AggregateField.sum('adViews') }).get(),
+        const col = db.collection('users');
+        const [c, b, v, w] = await Promise.all([
+          col.count().get(),
+          col.aggregate({ bal: AggregateField.sum('balance') }).get(),
+          col.aggregate({ views: AggregateField.sum('adViews') }).get(),
           db.collection('withdrawals').where('status', '==', 'Pending').count().get(),
         ]);
-        const d = u.data();
-        return res.json({ users: d.n, balance: d.bal || 0, views: d.views || 0, pending: w.data().count });
+        return res.json({ users: c.data().count, balance: b.data().bal || 0, views: v.data().views || 0, pending: w.data().count });
       }
       case 'users': {
         const q = String(p.q || '').replace(/\D/g, '');
@@ -118,6 +120,6 @@ module.exports = async (req, res) => {
     }
   } catch (e) {
     if (!e.user) console.error(e);
-    return res.status(e.status || 500).json({ error: e.user ? e.message : (isAdmin ? 'server error: ' + String(e.message).slice(0, 200) : 'server error') });
+    return res.status(e.status || 500).json({ error: e.user ? e.message : (isAdmin ? 'server error: ' + String(e.message).slice(0, 600) : 'server error') });
   }
 };
