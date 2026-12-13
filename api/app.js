@@ -99,25 +99,34 @@ module.exports = async (req, res) => {
       case 'adStart': {
         const a = typeOf(), u = (await ref.get()).data();
         checkLimits(u, a);
-        await ref.update({ adStartAt: Date.now(), adStartId: a.id });
-        return res.json({ ok: true });
+        const ymid = crypto.randomUUID();
+        await db.collection('adEvents').doc(ymid).set({ uid, adId: a.id, status: 'pending', createdAt: FV.serverTimestamp() });
+        return res.json({ ymid });
       }
       case 'reward': {
-        const a = typeOf();
-        const reward = await db.runTransaction(async (tx) => {
+        const a = typeOf(), ymid = String(p.ymid || '');
+        if (!/^[0-9a-f-]{36}$/.test(ymid)) throw bad('ymid ভুল');
+        const evRef = db.collection('adEvents').doc(ymid);
+        const out = await db.runTransaction(async (tx) => {
+          const es = await tx.get(evRef);
+          if (!es.exists || es.data().uid !== uid || es.data().adId !== a.id) throw bad('বিজ্ঞাপন পাওয়া যায়নি');
+          const st = es.data().status;
+          if (st === 'pending') return { pending: true };
+          if (st === 'paid') throw bad('এই বিজ্ঞাপনের পয়েন্ট আগেই দেওয়া হয়েছে');
+          if (st !== 'confirmed') throw bad('বিজ্ঞাপনটি সম্পূর্ণ হিসেবে যাচাই হয়নি, Points মেলেনি');
           const s = await tx.get(ref), u = s.data();
           const { n, bt } = checkLimits(u, a);
-          const el = Date.now() - (u.adStartAt || 0);
-          if (u.adStartId !== a.id || el < MIN_AD_MS || el > 30 * 60e3) throw bad('বিজ্ঞাপন যাচাই হয়নি, আবার দেখুন');
           const lo = Math.min(a.min, a.max), hi = Math.max(a.min, a.max), rw = lo + Math.floor(Math.random() * (hi - lo + 1));
           let rRef = null, rSnap = null;
           if (u.referredBy && !u.refPaid) { rRef = db.collection('users').doc(u.referredBy); rSnap = await tx.get(rRef); }
-          tx.update(ref, { balance: r2((u.balance || 0) + rw), adViews: FV.increment(1), adsToday: n + 1, adsDay: day, adsByType: { ...bt, [a.id]: (bt[a.id] || 0) + 1 }, adStartAt: 0, ...(rRef ? { refPaid: true } : {}) });
+          tx.update(evRef, { status: 'paid', paidAt: FV.serverTimestamp(), reward: rw });
+          tx.update(ref, { balance: r2((u.balance || 0) + rw), adViews: FV.increment(1), adsToday: n + 1, adsDay: day, adsByType: { ...bt, [a.id]: (bt[a.id] || 0) + 1 }, ...(rRef ? { refPaid: true } : {}) });
           addTxn(tx, ref, 'ad', rw, a.name + ' reward');
           if (rSnap && rSnap.exists && refBonus > 0) { tx.update(rRef, { balance: FV.increment(refBonus) }); addTxn(tx, rRef, 'ref', refBonus, 'Referral bonus'); }
-          return rw;
+          return { reward: rw };
         });
-        return res.json({ reward, ...(await state()) });
+        if (out.pending) return res.json({ pending: true });
+        return res.json({ reward: out.reward, ...(await state()) });
       }
       case 'checkin': {
         await db.runTransaction(async (tx) => {
