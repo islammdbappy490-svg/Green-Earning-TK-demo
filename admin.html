@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#c9f2d4"><title>BDT EARNING • Admin</title>
+<link rel="stylesheet" href="user.css"><link rel="stylesheet" href="admin.css"></head>
+<body class="admin-body">
+<div class="app-shell admin-shell"><main>
+  <header class="admin-top"><div><span class="eyebrow">CONTROL CENTER</span><h1>Admin Panel</h1></div><button class="btn sm light" id="reload" type="button">↻ Refresh</button></header>
+  <p class="note warn banner" id="gate">যাচাই হচ্ছে…</p>
+  <div id="panel" hidden>
+  <section class="stat-grid four">
+    <div class="stat2"><small>Users</small><b id="totalUsers">–</b></div>
+    <div class="stat2"><small>Balance Held</small><b id="totalPoints">–</b></div>
+    <div class="stat2"><small>Ad Views</small><b id="adViews">–</b></div>
+    <div class="stat2"><small>Pending</small><b id="pendingWd">–</b></div>
+  </section>
+  <section class="sec"><h3 class="h3">Withdraw Requests</h3><div class="tabs" id="wdTabs"></div><div class="list" id="wdList"></div></section>
+  <section class="sec"><h3 class="h3">Users</h3>
+    <input class="inp" id="userSearch" inputmode="numeric" placeholder="Telegram ID দিয়ে খুঁজুন (খালি = সাম্প্রতিক ৩০)">
+    <button class="btn sm light" id="searchBtn" type="button">Search</button><div class="list" id="userList"></div>
+    <label class="lbl" for="manageUid">ইউজার UID (যেমন tg_123456789)</label><input class="inp" id="manageUid">
+    <label class="lbl" for="adjustPoints">পয়েন্ট যোগ (+) / বিয়োগ (−)</label><input class="inp" id="adjustPoints" type="number" value="0">
+    <button class="btn full" id="adjustBalance" type="button">Update Balance</button><p class="note" id="userMsg"></p></section>
+  <section class="sec"><h3 class="h3">Ads Setup</h3>
+    <p class="note left">কোন বিজ্ঞাপনে কত সেকেন্ড ও কত Points, এখান থেকে ঠিক করুন। "Per-day limit" ০ মানে আলাদা সীমা নেই।</p>
+    <div id="typeList" class="types"></div>
+    <button class="btn sm light" id="addType" type="button">+ Add Ad Type</button>
+    <label class="lbl" for="dailyLimit">মোট দৈনিক বিজ্ঞাপন সীমা</label><input class="inp" id="dailyLimit" type="number" min="0" value="10">
+    <p class="note left" id="capHint"></p>
+    <label class="lbl" for="refBonus">Referral Bonus (Points)</label><input class="inp" id="refBonus" type="number" min="0" value="20">
+    <button class="btn full" id="saveCfg" type="button">Save All</button><p class="note" id="cfgMsg"></p></section>
+  <section class="sec"><h3 class="h3">Support Tickets</h3><div class="list" id="tkList"></div></section>
+  </div>
+</main></div>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="admin.js"></script>
+</body></html>
