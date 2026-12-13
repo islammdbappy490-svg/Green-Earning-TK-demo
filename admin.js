@@ -1,121 +1,77 @@
-/*
- * Vercel API: POST /api/admin   body: { initData, action, p }
- * শুধু ADMIN_IDS-এ থাকা Telegram ID এখানে ঢুকতে পারে (সার্ভারে যাচাই হয়)।
- * Environment Variables: BOT_TOKEN, FIREBASE_SERVICE_ACCOUNT, ADMIN_IDS (কমা দিয়ে, যেমন 123456789,987654321)
- */
-const crypto = require('crypto');
-const admin = require('firebase-admin');
-const { AggregateField } = require('firebase-admin/firestore');
+(() => {
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const fmt=n=>(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const when=ts=>ts?new Date(ts).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+ const say=(id,m)=>{$(id).textContent=m};
+ const tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand()}
+ const initData=(tg&&tg.initData)||'';
+ async function api(action,p){
+  const r=await fetch('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,action,p})});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+ let wdFilter='Pending';
+ function renderTypes(list){
+  $('typeList').innerHTML=list.map(t=>typeCard(t)).join('');
+ }
+ function typeCard(t){return `<div class="tcard ${t.on?'':'off'}" data-id="${esc(t.id)}">
+   <div class="trow top"><input class="inp tname" data-f="name" maxlength="24" value="${esc(t.name)}" aria-label="Ad name">
+    <label class="chk"><input type="checkbox" data-f="on" ${t.on?'checked':''}> On</label>
+    <button class="btn sm danger" data-del="${esc(t.id)}" type="button" aria-label="Delete">✕</button></div>
+   <div class="tgrid">
+    <label>Seconds<input class="inp" data-f="sec" type="number" min="3" max="60" value="${t.sec}"></label>
+    <label>Min Points<input class="inp" data-f="min" type="number" min="0" value="${t.min}"></label>
+    <label>Max Points<input class="inp" data-f="max" type="number" min="0" value="${t.max}"></label>
+    <label>Per-day limit<input class="inp" data-f="limit" type="number" min="0" value="${t.limit}"></label>
+   </div></div>`}
+ function readTypes(){return [...$('typeList').querySelectorAll('.tcard')].map(c=>{const f=k=>c.querySelector('[data-f='+k+']');
+   const min=Math.max(0,Math.floor(+f('min').value||0)),max=Math.max(min,Math.floor(+f('max').value||0));
+   return {id:c.dataset.id,name:(f('name').value.trim()||'Ad').slice(0,24),sec:Math.min(60,Math.max(3,Math.floor(+f('sec').value||5))),min,max,limit:Math.max(0,Math.floor(+f('limit').value||0)),on:f('on').checked}})}
+ function hint(){const t=readTypes().filter(x=>x.on);const lim=+$('dailyLimit').value||0;
+  const unl=t.some(x=>!x.limit),sum=t.reduce((s,x)=>s+x.limit,0),cap=unl?lim:Math.min(lim,sum);
+  $('capHint').textContent=t.length?`আজ একজন ইউজার সর্বোচ্চ ${cap} টি বিজ্ঞাপন দেখতে পারবে।`:'কোনো বিজ্ঞাপন চালু নেই — ইউজার কিছু দেখতে পারবে না।'}
+ $('typeList').addEventListener('input',hint);$('typeList').addEventListener('change',e=>{if(e.target.dataset.f==='on')e.target.closest('.tcard').classList.toggle('off',!e.target.checked);hint()});
+ $('dailyLimit').addEventListener('input',hint);
+ $('typeList').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){b.closest('.tcard').remove();hint();say('typesMsg','মুছে ফেলা হয়েছে — Save Ads চাপলে চূড়ান্ত হবে।')}});
+ $('addType').onclick=()=>{$('typeList').insertAdjacentHTML('beforeend',typeCard({id:'ad'+Date.now().toString(36),name:'New Ad',sec:10,min:10,max:30,limit:2,on:true}));hint();say('typesMsg','নতুন বিজ্ঞাপন যোগ হয়েছে — Save Ads চাপুন।')};
 
-function init() {
-  if (admin.apps.length) return;
-  admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
-}
-function verify(initData, botToken) {
-  const params = new URLSearchParams(initData);
-  const hash = params.get('hash');
-  if (!hash) return null;
-  params.delete('hash');
-  const dcs = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
-  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
-  const calc = crypto.createHmac('sha256', secret).update(dcs).digest('hex');
-  const a = Buffer.from(calc, 'hex'), b = Buffer.from(hash, 'hex');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  const ad = Number(params.get('auth_date') || 0);
-  if (!ad || Date.now() / 1000 - ad > 86400) return null;
-  try { const u = JSON.parse(params.get('user') || 'null'); return u && u.id ? u : null; } catch { return null; }
-}
-const bad = (m, status = 400) => Object.assign(new Error(m), { user: true, status });
-const ms = (t) => (t && t.toMillis ? t.toMillis() : 0);
-const num = (x, lo, hi, d) => { x = Math.floor(Number(x)); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
-
-module.exports = async (req, res) => {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
-  try {
-    const { initData, action, p = {} } = req.body || {};
-    if (typeof initData !== 'string' || initData.length < 20 || initData.length > 4096) throw bad('Telegram-এর ভেতর থেকে খুলুন');
-    const { BOT_TOKEN, FIREBASE_SERVICE_ACCOUNT, ADMIN_IDS } = process.env;
-    if (!BOT_TOKEN || !FIREBASE_SERVICE_ACCOUNT || !ADMIN_IDS) throw bad('সার্ভারে ADMIN_IDS/BOT_TOKEN/FIREBASE_SERVICE_ACCOUNT সেট নেই', 500);
-    const user = verify(initData, BOT_TOKEN);
-    if (!user) throw bad('Telegram যাচাই ব্যর্থ', 401);
-    if (!ADMIN_IDS.split(',').map((s) => s.trim()).includes(String(user.id))) throw bad('আপনি অ্যাডমিন নন', 403);
-
-    init();
-    const db = admin.firestore(), FV = admin.firestore.FieldValue, by = String(user.id);
-    const cfgRef = db.collection('config').doc('app');
-
-    switch (action) {
-      case 'stats': {
-        const [u, w] = await Promise.all([
-          db.collection('users').aggregate({ n: AggregateField.count(), bal: AggregateField.sum('balance'), views: AggregateField.sum('adViews') }).get(),
-          db.collection('withdrawals').where('status', '==', 'Pending').count().get(),
-        ]);
-        const d = u.data();
-        return res.json({ users: d.n, balance: d.bal || 0, views: d.views || 0, pending: w.data().count });
-      }
-      case 'users': {
-        const q = String(p.q || '').replace(/\D/g, '');
-        const snaps = q ? [await db.collection('users').doc('tg_' + q).get()] : (await db.collection('users').orderBy('lastLogin', 'desc').limit(30).get()).docs;
-        return res.json({ users: snaps.filter((s) => s.exists).map((s) => { const x = s.data(); return { uid: s.id, name: x.name, username: x.username, balance: x.balance || 0, adViews: x.adViews || 0, ts: ms(x.lastLogin) }; }) });
-      }
-      case 'adjust': {
-        const uid = String(p.uid || ''), n = Number(p.amount);
-        if (!/^tg_\d{1,20}$/.test(uid) || !Number.isFinite(n) || !n || Math.abs(n) > 1e6) throw bad('UID বা পরিমাণ ঠিক নয়');
-        const ref = db.collection('users').doc(uid);
-        const out = await db.runTransaction(async (tx) => {
-          const s = await tx.get(ref);
-          if (!s.exists) throw bad('ইউজার পাওয়া যায়নি', 404);
-          const old = s.data().balance || 0, nb = Math.max(0, +(old + n).toFixed(2));
-          tx.update(ref, { balance: nb });
-          tx.set(ref.collection('txns').doc(), { t: nb >= old ? 'bonus' : 'adjust', a: +(nb - old).toFixed(2), n: 'Admin adjustment', ts: FV.serverTimestamp(), by });
-          return nb;
-        });
-        return res.json({ balance: out });
-      }
-      case 'withdrawals': {
-        const st = ['Pending', 'Approved', 'Rejected'].includes(p.status) ? p.status : null;
-        const snap = await (st ? db.collection('withdrawals').where('status', '==', st) : db.collection('withdrawals')).limit(100).get();
-        const list = snap.docs.map((s) => ({ id: s.id, ...s.data(), createdAt: ms(s.data().createdAt) })).sort((a, b) => b.createdAt - a.createdAt);
-        return res.json({ list });
-      }
-      case 'wdSet': {
-        if (!['Approved', 'Rejected'].includes(p.status)) throw bad('status ভুল');
-        const ref = db.collection('withdrawals').doc(String(p.id || 'x'));
-        await db.runTransaction(async (tx) => {
-          const s = await tx.get(ref);
-          if (!s.exists || s.data().status !== 'Pending') throw bad('অনুরোধটি আর Pending নেই');
-          const w = s.data(), ur = db.collection('users').doc(String(w.uid));
-          const us = p.status === 'Rejected' ? await tx.get(ur) : null;
-          if (us && us.exists) tx.update(ur, { balance: FV.increment(Number(w.amount) || 0) });
-          tx.update(ref, { status: p.status, reviewedBy: by, reviewedAt: FV.serverTimestamp() });
-        });
-        return res.json({ ok: true });
-      }
-      case 'tickets': {
-        const snap = await db.collection('tickets').where('status', '==', 'Open').limit(100).get();
-        return res.json({ list: snap.docs.map((s) => ({ id: s.id, ...s.data(), createdAt: ms(s.data().createdAt) })).sort((a, b) => b.createdAt - a.createdAt) });
-      }
-      case 'ticketResolve': {
-        await db.collection('tickets').doc(String(p.id || 'x')).update({ status: 'Resolved', resolvedBy: by });
-        return res.json({ ok: true });
-      }
-      case 'getConfig': {
-        const s = await cfgRef.get();
-        return res.json({ config: s.exists ? s.data() : null });
-      }
-      case 'saveConfig': {
-        const types = (Array.isArray(p.adTypes) ? p.adTypes : []).slice(0, 20).map((t) => {
-          const min = num(t.min, 0, 100000, 0);
-          return { id: String(t.id || '').replace(/[^\w-]/g, '').slice(0, 24) || 'ad', name: String(t.name || 'Ad').slice(0, 24), sec: num(t.sec, 3, 60, 5), min, max: Math.max(min, num(t.max, 0, 100000, min)), limit: num(t.limit, 0, 1000, 0), on: !!t.on };
-        });
-        if (!types.length) throw bad('অন্তত একটি বিজ্ঞাপন রাখুন');
-        await cfgRef.set({ adTypes: types, dailyLimit: num(p.dailyLimit, 0, 1000, 10), refBonus: num(p.refBonus, 0, 100000, 20), updatedBy: by, updatedAt: FV.serverTimestamp() }, { merge: true });
-        return res.json({ ok: true });
-      }
-      default: throw bad('অজানা action');
-    }
-  } catch (e) {
-    if (!e.user) console.error(e);
-    return res.status(e.status || 500).json({ error: e.user ? e.message : 'server error' });
-  }
-};
+ async function loadWd(){
+  $('wdTabs').innerHTML=['Pending','Approved','Rejected','All'].map(t=>`<button class="tab ${wdFilter===t?'on':''}" data-f="${t}">${t}</button>`).join('');
+  const {list}=await api('withdrawals',{status:wdFilter});
+  $('wdList').innerHTML=list.length?list.map(w=>`<div class="tx col"><div class="info"><b>${esc(w.method)} · ${esc(w.num)}</b><small>${esc(w.name||'')} ${esc(w.uid)} · ${when(w.createdAt)}</small></div>
+   <div class="rt"><strong class="neg">${fmt(w.amount)}</strong><span class="badge ${w.status==='Pending'?'pend':w.status==='Rejected'?'rej':'ok'}">${esc(w.status)}</span></div>
+   ${w.status==='Pending'?`<div class="wd-actions" style="width:100%"><button class="btn sm" data-a="Approved" data-id="${esc(w.id)}">Approve</button><button class="btn sm danger" data-a="Rejected" data-id="${esc(w.id)}">Reject &amp; Refund</button></div>`:''}</div>`).join('')
+   :'<div class="empty"><b>কোনো অনুরোধ নেই</b></div>'}
+ async function loadUsers(){
+  const {users}=await api('users',{q:$('userSearch').value});
+  $('userList').innerHTML=users.length?users.map(u=>`<div class="tx"><div class="info"><b>${esc(u.name)} ${u.username?'@'+esc(u.username):''}</b><small>${esc(u.uid)} · ads ${u.adViews} · ${when(u.ts)}</small></div>
+   <div class="rt"><strong>${fmt(u.balance)}</strong><button class="btn sm light" data-uid="${esc(u.uid)}">Select</button></div></div>`).join(''):'<div class="empty"><b>ইউজার পাওয়া যায়নি</b></div>'}
+ async function loadTk(){
+  const {list}=await api('tickets');
+  $('tkList').innerHTML=list.length?list.map(t=>`<div class="tx col"><div class="info"><b>${esc(t.subject||'')}</b><small>${esc(t.uid||'')} · ${when(t.createdAt)}</small><small>${esc(t.message||'')}</small></div>
+   <div class="wd-actions" style="width:100%"><button class="btn sm light" data-tk="${esc(t.id)}">Mark Resolved</button></div></div>`).join(''):'<div class="empty"><b>কোনো খোলা টিকেট নেই</b></div>'}
+ async function loadAll(){
+  const s=await api('stats');
+  $('totalUsers').textContent=s.users;$('totalPoints').textContent=fmt(s.balance);$('adViews').textContent=s.views;$('pendingWd').textContent=s.pending;
+  const {config:c}=await api('getConfig');
+  if(c){renderTypes(c.adTypes||[]);$('dailyLimit').value=c.dailyLimit;$('refBonus').value=c.refBonus}
+  else renderTypes([{id:'quick',name:'Quick Video',sec:5,min:10,max:20,limit:5,on:true},{id:'full',name:'Full Video',sec:10,min:20,max:35,limit:3,on:true},{id:'bonus',name:'Bonus Ad',sec:15,min:30,max:50,limit:2,on:true}]);
+  hint();await Promise.all([loadWd(),loadUsers(),loadTk()])}
+ const run=(fn,msgId)=>fn().catch(e=>{if(msgId)say(msgId,'ত্রুটি: '+e.message);else alert(e.message)});
+ $('wdTabs').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b){wdFilter=b.dataset.f;run(loadWd)}});
+ $('wdList').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;
+  if(b.dataset.a==='Rejected'&&!confirm('Reject করে পয়েন্ট ফেরত দেবেন?'))return;
+  b.disabled=true;run(async()=>{await api('wdSet',{id:b.dataset.id,status:b.dataset.a});await Promise.all([loadWd(),api('stats').then(s=>{$('pendingWd').textContent=s.pending;$('totalPoints').textContent=fmt(s.balance)})])})});
+ $('searchBtn').onclick=()=>run(loadUsers);
+ $('userList').addEventListener('click',e=>{const b=e.target.closest('[data-uid]');if(b){$('manageUid').value=b.dataset.uid;say('userMsg',b.dataset.uid+' বেছে নেওয়া হয়েছে')}});
+ $('adjustBalance').onclick=()=>run(async()=>{
+  const n=+$('adjustPoints').value||0;if(!n)return say('userMsg','পয়েন্টের সংখ্যা দিন (যেমন 50 বা -20)');
+  const r=await api('adjust',{uid:$('manageUid').value.trim(),amount:n});$('adjustPoints').value=0;say('userMsg','নতুন ব্যালেন্স: '+fmt(r.balance));loadUsers()},'userMsg');
+ $('tkList').addEventListener('click',e=>{const b=e.target.closest('[data-tk]');if(b)run(async()=>{await api('ticketResolve',{id:b.dataset.tk});loadTk()})});
+ $('saveCfg').onclick=()=>run(async()=>{
+  await api('saveConfig',{adTypes:readTypes(),dailyLimit:+$('dailyLimit').value||0,refBonus:+$('refBonus').value||0});say('cfgMsg','সংরক্ষিত হয়েছে ✓')},'cfgMsg');
+ $('reload').onclick=()=>run(loadAll);
+ (async()=>{
+  if(!initData){$('gate').textContent='এই পেজ শুধু Telegram-এর ভেতর থেকে খুললে কাজ করবে।';return}
+  try{await loadAll();$('gate').hidden=true;$('panel').hidden=false}catch(e){$('gate').textContent='প্রবেশ হয়নি: '+e.message}
+ })();
+})();
