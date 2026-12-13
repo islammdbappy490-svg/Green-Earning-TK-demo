@@ -1,7 +1,7 @@
 /*
  * Vercel API: POST /api/admin   body: { initData, action, p }
  * শুধু ADMIN_IDS-এ থাকা Telegram ID এখানে ঢুকতে পারে (সার্ভারে যাচাই হয়)।
- * Environment Variables: BOT_TOKEN, FIREBASE_SERVICE_ACCOUNT, ADMIN_IDS (কমা দিয়ে, যেমন 123456789,987654321)
+ * Environment Variables: BOT_TOKEN, ADMIN_BOT_TOKEN (অ্যাডমিন বট আলাদা হলে), FIREBASE_SERVICE_ACCOUNT, ADMIN_IDS (কমা দিয়ে, যেমন 123456789,987654321)
  */
 const crypto = require('crypto');
 const admin = require('firebase-admin');
@@ -36,7 +36,7 @@ module.exports = async (req, res) => {
     if (typeof initData !== 'string' || initData.length < 20 || initData.length > 4096) throw bad('Telegram-এর ভেতর থেকে খুলুন');
     const { BOT_TOKEN, FIREBASE_SERVICE_ACCOUNT, ADMIN_IDS } = process.env;
     if (!BOT_TOKEN || !FIREBASE_SERVICE_ACCOUNT || !ADMIN_IDS) throw bad('সার্ভারে ADMIN_IDS/BOT_TOKEN/FIREBASE_SERVICE_ACCOUNT সেট নেই', 500);
-    const user = verify(initData, BOT_TOKEN);
+    const user = [BOT_TOKEN, process.env.ADMIN_BOT_TOKEN].filter(Boolean).map((t) => verify(initData, t)).find(Boolean);
     if (!user) throw bad('Telegram যাচাই ব্যর্থ', 401);
     if (!ADMIN_IDS.split(',').map((s) => s.trim()).includes(String(user.id))) throw bad('আপনি অ্যাডমিন নন', 403);
 
