@@ -30,6 +30,7 @@ const ms = (t) => (t && t.toMillis ? t.toMillis() : 0);
 const num = (x, lo, hi, d) => { x = Math.floor(Number(x)); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
 
 module.exports = async (req, res) => {
+  let isAdmin = false;
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   try {
     const { initData, action, p = {} } = req.body || {};
@@ -40,6 +41,7 @@ module.exports = async (req, res) => {
     if (!user) throw bad('Telegram যাচাই ব্যর্থ', 401);
     if (!ADMIN_IDS.split(',').map((s) => s.trim()).includes(String(user.id))) throw bad('আপনি অ্যাডমিন নন', 403);
 
+    isAdmin = true;
     init();
     const db = admin.firestore(), FV = admin.firestore.FieldValue, by = String(user.id);
     const cfgRef = db.collection('config').doc('app');
@@ -116,6 +118,6 @@ module.exports = async (req, res) => {
     }
   } catch (e) {
     if (!e.user) console.error(e);
-    return res.status(e.status || 500).json({ error: e.user ? e.message : 'server error' });
+    return res.status(e.status || 500).json({ error: e.user ? e.message : (isAdmin ? 'server error: ' + String(e.message).slice(0, 200) : 'server error') });
   }
 };
